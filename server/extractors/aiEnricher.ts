@@ -1,14 +1,18 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { ExtractedProduct, ProductSpec } from '../../src/types/product';
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
+function getAiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
     },
-  },
-});
+  });
+}
 
 export function isExcludedTechnicalSpec(name: string): boolean {
   if (!name) return true;
@@ -61,6 +65,12 @@ Extrae con precisión en formato JSON la ficha técnica del producto en Amazon M
 5. Lista de puntos clave (highlights / viñetas descriptivas).
 6. Descripción detallada y organizada del producto en español.
 7. Especificaciones técnicas exhaustivas organizadas por categoría (ej. Dimensiones, Peso, Material, Color, Conectividad, Garantía). IMPORTANTE: NO incluyas opiniones ni reseñas en las especificaciones.`;
+
+    // Check if AI client is available (requires GEMINI_API_KEY)
+    const ai = getAiClient();
+    if (!ai) {
+      throw new Error('GEMINI_API_KEY no está configurada, utilizando extracción directa y base');
+    }
 
     // Note: Do NOT use tools: [{ googleSearch: {} }] to avoid 429 quota exhaustion
     const response = await ai.models.generateContent({
@@ -209,6 +219,11 @@ Devuelve un JSON con:
 1. 'specs': Lista limpia de especificaciones técnicas con nombre claro, valor limpio y categoría profesional (ej. "Rendimiento", "Conectividad", "Dimensiones y Peso", "Diseño", "Garantía"). NO incluyas opiniones ni estrellas de clientes.
 2. 'description': Descripción comercial en párrafos ordenados en español neutral.
 3. 'highlights': 4 a 6 viñetas con las características destacadas.`;
+
+    const ai = getAiClient();
+    if (!ai) {
+      return { specs: filteredRaw, description: rawDescription, highlights: [] };
+    }
 
     const response = await ai.models.generateContent({
       model: 'gemini-3.1-flash-lite',
