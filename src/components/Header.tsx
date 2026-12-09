@@ -1,6 +1,6 @@
-import { Download, Sparkles, Layers, RefreshCw, ShoppingBag, Building2, Image as ImageIcon, Trash2 } from 'lucide-react';
+import { Download, Sparkles, Layers, RefreshCw, ShoppingBag, Building2, Image as ImageIcon, Trash2, FileSpreadsheet } from 'lucide-react';
 import { ExtractedProduct, BrandingConfig } from '../types/product';
-import { exportProductsToExcel } from '../utils/excelExport';
+import { exportProductsToExcel, exportProductsToVentiExcel } from '../utils/excelExport';
 
 interface HeaderProps {
   products: ExtractedProduct[];
@@ -22,6 +22,11 @@ export const Header: React.FC<HeaderProps> = ({
   const handleExportAll = () => {
     if (products.length === 0) return;
     exportProductsToExcel(products, `catalogo_completo_${products.length}_productos.xlsx`);
+  };
+
+  const handleExportAllVenti = () => {
+    if (products.length === 0) return;
+    exportProductsToVentiExcel(products, `venti_catalogo_${products.length}_productos.xlsx`);
   };
 
   return (
@@ -93,15 +98,27 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Export All button */}
           {products.length > 0 && (
-            <button
-              onClick={handleExportAll}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-xs transition-colors cursor-pointer"
-              title="Descargar Excel con todas las fichas y especificaciones"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Exportar Catálogo a Excel</span>
-              <span className="md:hidden">Excel</span>
-            </button>
+            <>
+              <button
+                onClick={handleExportAllVenti}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg shadow-xs transition-colors cursor-pointer"
+                title="Descargar catálogo adaptado al formato Excel de Venti"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Exportar para Venti</span>
+                <span className="md:hidden">Venti</span>
+              </button>
+
+              <button
+                onClick={handleExportAll}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-xs transition-colors cursor-pointer"
+                title="Descargar Excel con todas las fichas y especificaciones"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Exportar Catálogo a Excel</span>
+                <span className="md:hidden">Excel</span>
+              </button>
+            </>
           )}
 
           {products.length > 0 && (

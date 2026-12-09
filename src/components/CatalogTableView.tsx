@@ -15,7 +15,7 @@ import {
   Printer,
 } from 'lucide-react';
 import { ExtractedProduct } from '../types/product';
-import { exportProductsToExcel, exportProductsToCsv } from '../utils/excelExport';
+import { exportProductsToExcel, exportProductsToCsv, exportProductsToVentiExcel } from '../utils/excelExport';
 
 interface CatalogTableViewProps {
   products: ExtractedProduct[];
@@ -75,6 +75,12 @@ export const CatalogTableView: React.FC<CatalogTableViewProps> = ({
     exportProductsToExcel(itemsToExport, `catalogo_seleccion_${itemsToExport.length}_productos.xlsx`);
   };
 
+  const handleExportSelectedVenti = () => {
+    const itemsToExport = products.filter(p => selectedIds.has(p.id));
+    if (itemsToExport.length === 0) return;
+    exportProductsToVentiExcel(itemsToExport, `venti_seleccion_${itemsToExport.length}_productos.xlsx`);
+  };
+
   const handleExportSelectedCsv = () => {
     const itemsToExport = products.filter(p => selectedIds.has(p.id));
     if (itemsToExport.length === 0) return;
@@ -128,6 +134,15 @@ export const CatalogTableView: React.FC<CatalogTableViewProps> = ({
               </button>
 
               <button
+                onClick={handleExportSelectedVenti}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-xl shadow-xs transition-colors cursor-pointer"
+                title="Exportar selección en formato Excel para Venti"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Exportar ({selectedIds.size}) para Venti</span>
+              </button>
+
+              <button
                 onClick={handleExportSelectedCsv}
                 className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl border border-slate-200 transition-colors cursor-pointer"
               >
@@ -143,6 +158,15 @@ export const CatalogTableView: React.FC<CatalogTableViewProps> = ({
               </button>
             </>
           )}
+
+          <button
+            onClick={() => exportProductsToVentiExcel(products, `venti_catalogo_${products.length}_productos.xlsx`)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-xl shadow-xs transition-colors cursor-pointer"
+            title="Descargar todo el catálogo en el formato Excel de Venti"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Exportar para Venti</span>
+          </button>
 
           <button
             onClick={() => exportProductsToExcel(products, 'catalogo_completo.xlsx')}
@@ -323,6 +347,14 @@ export const CatalogTableView: React.FC<CatalogTableViewProps> = ({
                         title="Exportar a Excel"
                       >
                         <FileSpreadsheet className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        onClick={() => exportProductsToVentiExcel([p], `venti_${p.sku}.xlsx`)}
+                        className="px-1.5 py-1 bg-sky-50 hover:bg-sky-100 text-sky-700 rounded-lg transition-colors cursor-pointer text-[10px] font-bold"
+                        title="Exportar para Venti"
+                      >
+                        Venti
                       </button>
 
                       <button

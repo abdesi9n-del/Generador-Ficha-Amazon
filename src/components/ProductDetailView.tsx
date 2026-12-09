@@ -22,7 +22,7 @@ import {
   ListChecks,
 } from 'lucide-react';
 import { ExtractedProduct, ProductSpec } from '../types/product';
-import { exportProductsToExcel, exportProductsToCsv } from '../utils/excelExport';
+import { exportProductsToExcel, exportProductsToCsv, exportProductsToVentiExcel } from '../utils/excelExport';
 import { downloadSingleImage, downloadAllImagesAsZip } from '../utils/imageDownloader';
 
 interface ProductDetailViewProps {
@@ -139,6 +139,10 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
 
   const handleExportExcel = () => {
     exportProductsToExcel([product], `ficha_${product.sku}_${product.brand || 'producto'}.xlsx`);
+  };
+
+  const handleExportVenti = () => {
+    exportProductsToVentiExcel([product], `venti_${product.sku}_${product.brand || 'producto'}.xlsx`);
   };
 
   const handleExportCsv = () => {
@@ -332,6 +336,15 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
               title="Descargar Ficha Técnica en Excel (.xlsx) con tablas organizadas"
             >
               <span>Excel</span>
+            </button>
+
+            <button
+              onClick={handleExportVenti}
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-xl shadow-xs transition-colors cursor-pointer"
+              title="Descargar Excel adaptado al formato de importación de Venti"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Exportar para Venti</span>
             </button>
 
             <button
