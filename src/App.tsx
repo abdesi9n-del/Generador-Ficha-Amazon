@@ -107,9 +107,14 @@ export default function App() {
 
     setProducts(prev => {
       if (isRealAmazonAsin) {
-        const index = prev.findIndex(
-          p => (p.sku || '').trim().toUpperCase() === skuClean.toUpperCase()
-        );
+        const index = prev.findIndex(p => {
+          const sameSku = (p.sku || '').trim().toUpperCase() === skuClean.toUpperCase();
+          if (!sameSku) return false;
+          const sameUrl = (p.url || '').trim() === (productToSave.url || '').trim();
+          const sameTitle =
+            (p.title || '').trim().toLowerCase() === (productToSave.title || '').trim().toLowerCase();
+          return sameUrl || sameTitle;
+        });
         if (index >= 0) {
           const updated = [...prev];
           updated[index] = productToSave;
@@ -121,7 +126,7 @@ export default function App() {
 
     setActiveProductId(productToSave.id);
     setSuccessToast(
-      `¡Ficha de "${(productToSave.title || 'Producto').slice(0, 45)}..." agregada al catálogo (${productToSave.images.length} fotos HD)!`
+      `¡Ficha de "${(productToSave.title || 'Producto').slice(0, 45)}..." agregada al Catálogo Consolidado (${productToSave.images.length} fotos HD)!`
     );
     setTimeout(() => setSuccessToast(null), 4000);
   };
@@ -225,43 +230,60 @@ export default function App() {
           onError={handleError}
         />
 
-        {/* View Switch: Single Product Detail vs Full Catalog Table */}
+        {/* View Switch: Single Product Detail + Live Consolidated Catalog vs Full Catalog Table */}
         {activeView === 'single' ? (
-          activeProduct ? (
-            <ProductDetailView
-              key={activeProduct.id}
-              product={activeProduct}
-              onUpdateProduct={handleUpdateProduct}
-              onPrintRequest={p => setPrintProduct(p)}
-              onDeleteProduct={handleDeleteProduct}
-            />
-          ) : (
-            <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center shadow-xs">
-              <p className="text-slate-600 text-sm font-semibold mb-2">
-                No hay productos en el catálogo actualmente.
-              </p>
-              <p className="text-xs text-slate-400 max-w-md mx-auto mb-5">
-                Ingresa una URL o ASIN de Amazon México arriba para extraer una ficha, o restaura los ejemplos para explorar la aplicación.
-              </p>
-              <button
-                onClick={() => {
-                  setProducts([SAMPLE_PRODUCTS[0], SAMPLE_PRODUCTS[1]]);
-                  setActiveProductId(SAMPLE_PRODUCTS[0].id);
-                  setSuccessToast('Se han restaurado los productos de muestra.');
-                  setTimeout(() => setSuccessToast(null), 3000);
+          <div className="space-y-8">
+            {activeProduct ? (
+              <ProductDetailView
+                key={activeProduct.id}
+                product={activeProduct}
+                onUpdateProduct={handleUpdateProduct}
+                onPrintRequest={p => setPrintProduct(p)}
+                onDeleteProduct={handleDeleteProduct}
+              />
+            ) : (
+              <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center shadow-xs">
+                <p className="text-slate-600 text-sm font-semibold mb-2">
+                  No hay productos en el catálogo actualmente.
+                </p>
+                <p className="text-xs text-slate-400 max-w-md mx-auto mb-5">
+                  Ingresa una URL o ASIN de Amazon México arriba para extraer una ficha, o restaura los ejemplos para explorar la aplicación.
+                </p>
+                <button
+                  onClick={() => {
+                    setProducts([SAMPLE_PRODUCTS[0], SAMPLE_PRODUCTS[1]]);
+                    setActiveProductId(SAMPLE_PRODUCTS[0].id);
+                    setSuccessToast('Se han restaurado los productos de muestra.');
+                    setTimeout(() => setSuccessToast(null), 3000);
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                >
+                  <span>Restaurar Productos de Muestra</span>
+                </button>
+              </div>
+            )}
+
+            {products.length > 0 && (
+              <CatalogTableView
+                products={products}
+                onSelectProduct={p => {
+                  setActiveProductId(p.id);
+                  setActiveView('single');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-              >
-                <span>Restaurar Productos de Muestra</span>
-              </button>
-            </div>
-          )
+                onDeleteProduct={handleDeleteProduct}
+                onClearAll={handleClearAll}
+                onPrintProduct={p => setPrintProduct(p)}
+              />
+            )}
+          </div>
         ) : (
           <CatalogTableView
             products={products}
             onSelectProduct={p => {
               setActiveProductId(p.id);
               setActiveView('single');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             onDeleteProduct={handleDeleteProduct}
             onClearAll={handleClearAll}

@@ -29,12 +29,11 @@ export function extractAsinFromUrl(url: string): string | null {
 export function extractAsinFromHtml(html: string): string | null {
   if (!html) return null;
   const patterns = [
-    /<input[^>]+id=["']ASIN["'][^>]+value=["']([A-Z0-9]{10})["']/i,
-    /<input[^>]+name=["']ASIN["'][^>]+value=["']([A-Z0-9]{10})["']/i,
+    /<input[^>]+(?:id|name)=["']ASIN["'][^>]*value=["']([A-Z0-9]{10})["']/i,
+    /<input[^>]+value=["']([A-Z0-9]{10})["'][^>]*(?:id|name)=["']ASIN["']/i,
     /<link[^>]+rel=["']canonical["'][^>]+href=["'][^"']*\/dp\/([A-Z0-9]{10})/i,
-    /data-asin=["']([B0-9][A-Z0-9]{9})["']/i,
-    /["'](?:ASIN|asin|currentAsin)["']\s*:\s*["']([B0-9][A-Z0-9]{9})["']/,
-    /\/dp\/([B0-9][A-Z0-9]{9})\b/i,
+    /<meta[^>]+property=["']og:url["'][^>]+content=["'][^"']*\/dp\/([A-Z0-9]{10})/i,
+    /["']currentAsin["']\s*:\s*["']([B0-9][A-Z0-9]{9})["']/i,
   ];
 
   for (const pattern of patterns) {
