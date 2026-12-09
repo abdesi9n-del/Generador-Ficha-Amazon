@@ -51,6 +51,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   const [showAddSpec, setShowAddSpec] = useState(false);
   const [previewModalImg, setPreviewModalImg] = useState<string | null>(null);
   const [copiedSection, setCopiedSection] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const images = product.images.length > 0 ? product.images : [product.mainImage].filter(Boolean);
   const currentImage = images[selectedImageIndex] || product.mainImage;
@@ -358,15 +359,23 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
             {onDeleteProduct && (
               <button
                 onClick={() => {
-                  if (window.confirm(`¿Deseas eliminar y limpiar la ficha de "${product.title.slice(0, 35)}..."?`)) {
-                    onDeleteProduct(product.id);
+                  if (!confirmDelete) {
+                    setConfirmDelete(true);
+                    setTimeout(() => setConfirmDelete(false), 3500);
+                    return;
                   }
+                  setConfirmDelete(false);
+                  onDeleteProduct(product.id);
                 }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold rounded-xl border border-rose-200 transition-colors cursor-pointer ml-auto"
-                title="Eliminar esta ficha de producto"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-xl border transition-colors cursor-pointer ml-auto ${
+                  confirmDelete
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700'
+                    : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
+                }`}
+                title={confirmDelete ? 'Haz clic de nuevo para confirmar eliminación' : 'Eliminar esta ficha de producto'}
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Eliminar</span>
+                <span>{confirmDelete ? '¿Confirmar?' : 'Eliminar'}</span>
               </button>
             )}
           </div>

@@ -33,7 +33,7 @@ export function isExcludedTechnicalSpec(name: string): boolean {
 }
 
 export async function extractAmazonWithAiSearch(url: string, asin?: string): Promise<ExtractedProduct | null> {
-  const sku = asin || url.match(/([B0-9][A-Z0-9]{9})/i)?.[1] || 'AMZ-MX';
+  const sku = asin || url.match(/\b([B0-9][A-Z0-9]{9})\b/i)?.[1]?.toUpperCase() || `AMZ-${Date.now().toString(36).toUpperCase()}`;
   
   // Extract readable title from URL slug if available
   let slugTitle = '';

@@ -38,20 +38,22 @@ export const CatalogTableView: React.FC<CatalogTableViewProps> = ({
   const [sortBy, setSortBy] = useState<'date' | 'price-asc' | 'price-desc' | 'title'>('date');
 
   const filteredProducts = products.filter(p => {
+    const q = searchTerm.toLowerCase();
     const matchesSearch =
-      p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.sku.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.brand.toLowerCase().includes(searchTerm.toLowerCase());
+      !q ||
+      (p.title || '').toLowerCase().includes(q) ||
+      (p.sku || '').toLowerCase().includes(q) ||
+      (p.brand || '').toLowerCase().includes(q);
     const matchesMarketplace =
       marketplaceFilter === 'all' || p.marketplace === marketplaceFilter;
     return matchesSearch && matchesMarketplace;
   });
 
   const sortedProducts = [...filteredProducts].sort((a, b) => {
-    if (sortBy === 'price-asc') return a.currentPrice - b.currentPrice;
-    if (sortBy === 'price-desc') return b.currentPrice - a.currentPrice;
-    if (sortBy === 'title') return a.title.localeCompare(b.title);
-    return new Date(b.extractedAt).getTime() - new Date(a.extractedAt).getTime();
+    if (sortBy === 'price-asc') return (a.currentPrice || 0) - (b.currentPrice || 0);
+    if (sortBy === 'price-desc') return (b.currentPrice || 0) - (a.currentPrice || 0);
+    if (sortBy === 'title') return (a.title || '').localeCompare(b.title || '');
+    return new Date(b.extractedAt || 0).getTime() - new Date(a.extractedAt || 0).getTime();
   });
 
   const toggleSelectAll = () => {
@@ -174,6 +176,15 @@ export const CatalogTableView: React.FC<CatalogTableViewProps> = ({
           >
             <Download className="w-3.5 h-3.5" />
             <span>Exportar Todo a Excel</span>
+          </button>
+
+          <button
+            onClick={onClearAll}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold rounded-xl border border-rose-200 transition-colors cursor-pointer"
+            title="Limpiar todos los datos y vaciar el catálogo"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Limpiar Datos</span>
           </button>
         </div>
       </div>

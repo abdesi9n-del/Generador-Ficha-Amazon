@@ -6,6 +6,7 @@ export function extractAmazonAsin(url: string): string | null {
   const asinRegexes = [
     /\/dp\/([A-Z0-9]{10})/i,
     /\/gp\/product\/([A-Z0-9]{10})/i,
+    /\/gp\/aw\/d\/([A-Z0-9]{10})/i,
     /\/product\/([A-Z0-9]{10})/i,
     /\/ASIN\/([A-Z0-9]{10})/i,
     /[?&]asin=([A-Z0-9]{10})/i,
@@ -22,6 +23,27 @@ export function extractAmazonAsin(url: string): string | null {
   const genericMatch = url.match(/\b([B0-9][A-Z0-9]{9})\b/i);
   if (genericMatch) {
     return genericMatch[1].toUpperCase();
+  }
+
+  return null;
+}
+
+export function extractAmazonAsinFromHtml(html: string): string | null {
+  if (!html) return null;
+  const patterns = [
+    /<input[^>]+id=["']ASIN["'][^>]+value=["']([A-Z0-9]{10})["']/i,
+    /<input[^>]+name=["']ASIN["'][^>]+value=["']([A-Z0-9]{10})["']/i,
+    /<link[^>]+rel=["']canonical["'][^>]+href=["'][^"']*\/dp\/([A-Z0-9]{10})/i,
+    /data-asin=["']([B0-9][A-Z0-9]{9})["']/i,
+    /["'](?:ASIN|asin|currentAsin)["']\s*:\s*["']([B0-9][A-Z0-9]{9})["']/,
+    /\/dp\/([B0-9][A-Z0-9]{9})\b/i,
+  ];
+
+  for (const pattern of patterns) {
+    const match = html.match(pattern);
+    if (match && match[1]) {
+      return match[1].toUpperCase();
+    }
   }
 
   return null;
@@ -112,7 +134,6 @@ export function extractImagesFromAmazonHtml(html: string): string[] {
 
 export async function extractAmazonProduct(url: string, rawHtml?: string): Promise<{ product: ExtractedProduct | null; isBlocked?: boolean }> {
   let resolvedUrl = await resolveAmazonShortUrl(url);
-  const asin = extractAmazonAsin(resolvedUrl) || 'B000000000';
 
   let html = rawHtml || '';
   let isBlocked = false;
@@ -136,6 +157,9 @@ export async function extractAmazonProduct(url: string, rawHtml?: string): Promi
         },
       });
 
+      if (response.url) {
+        resolvedUrl = response.url;
+      }
       html = await response.text();
       if (response.status === 503 || html.includes('Robot Check') || html.includes('api-services-support@amazon.com') || html.includes('Type the characters you see in this image')) {
         isBlocked = true;
@@ -150,6 +174,8 @@ export async function extractAmazonProduct(url: string, rawHtml?: string): Promi
   if (isBlocked && !rawHtml) {
     return { product: null, isBlocked: true };
   }
+
+  const asin = extractAmazonAsin(resolvedUrl) || extractAmazonAsinFromHtml(html) || `AMZ-${Date.now().toString(36).toUpperCase()}`;
 
   const $ = cheerio.load(html || '<div></div>');
 
@@ -290,11 +316,12 @@ export async function extractAmazonProduct(url: string, rawHtml?: string): Promi
     }
   });
 
-  // Description
-  const description = $('#productDescription p').text().trim() ||
+  // Description (capped to prevent storage bloat)
+  const rawDesc = $('#productDescription p').text().trim() ||
     $('#productDescription').text().trim() ||
     $('#aplus').text().replace(/\s+/g, ' ').trim() ||
     highlights.join('\n\n');
+  const description = rawDesc.length > 4000 ? `${rawDesc.slice(0, 4000)}...` : rawDesc;
 
   // Rating & Reviews
   let rating: number | null = null;

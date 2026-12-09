@@ -5,6 +5,7 @@ export function extractAsinFromUrl(url: string): string | null {
   const asinRegexes = [
     /\/dp\/([A-Z0-9]{10})/i,
     /\/gp\/product\/([A-Z0-9]{10})/i,
+    /\/gp\/aw\/d\/([A-Z0-9]{10})/i,
     /\/product\/([A-Z0-9]{10})/i,
     /\/ASIN\/([A-Z0-9]{10})/i,
     /[?&]asin=([A-Z0-9]{10})/i,
@@ -23,6 +24,33 @@ export function extractAsinFromUrl(url: string): string | null {
   }
 
   return null;
+}
+
+export function extractAsinFromHtml(html: string): string | null {
+  if (!html) return null;
+  const patterns = [
+    /<input[^>]+id=["']ASIN["'][^>]+value=["']([A-Z0-9]{10})["']/i,
+    /<input[^>]+name=["']ASIN["'][^>]+value=["']([A-Z0-9]{10})["']/i,
+    /<link[^>]+rel=["']canonical["'][^>]+href=["'][^"']*\/dp\/([A-Z0-9]{10})/i,
+    /data-asin=["']([B0-9][A-Z0-9]{9})["']/i,
+    /["'](?:ASIN|asin|currentAsin)["']\s*:\s*["']([B0-9][A-Z0-9]{9})["']/,
+    /\/dp\/([B0-9][A-Z0-9]{9})\b/i,
+  ];
+
+  for (const pattern of patterns) {
+    const match = html.match(pattern);
+    if (match && match[1]) {
+      return match[1].toUpperCase();
+    }
+  }
+
+  return null;
+}
+
+function generateFallbackSku(): string {
+  const ts = Date.now().toString(36).toUpperCase();
+  const rand = Math.random().toString(36).substring(2, 5).toUpperCase();
+  return `AMZ-${ts}${rand}`;
 }
 
 export function isExcludedTechnicalSpec(name: string): boolean {
@@ -52,8 +80,12 @@ export function cleanAmazonImageUrl(imgUrl: string): string {
 }
 
 export function extractAmazonClientSide(url: string, html?: string): ExtractedProduct {
-  const asin = extractAsinFromUrl(url) || 'B000000000';
-  const cdnImage = `https://images-na.ssl-images-amazon.com/images/P/${asin}.01._SCLZZZZZZZ_SX1000_.jpg`;
+  const detectedAsin = extractAsinFromUrl(url) || (html ? extractAsinFromHtml(html) : null);
+  const hasRealAsin = Boolean(detectedAsin);
+  const asin = detectedAsin || generateFallbackSku();
+  const cdnImage = hasRealAsin
+    ? `https://images-na.ssl-images-amazon.com/images/P/${asin}.01._SCLZZZZZZZ_SX1000_.jpg`
+    : '';
 
   // Infer title from slug if present
   let slugTitle = '';
@@ -71,13 +103,13 @@ export function extractAmazonClientSide(url: string, html?: string): ExtractedPr
   if (!html || typeof window === 'undefined' || !window.DOMParser) {
     // Basic extraction without HTML
     return {
-      id: `amz-client-${asin}-${Date.now()}`,
-      url: url || `https://www.amazon.com.mx/dp/${asin}`,
+      id: `amz-client-${asin}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      url: url || (hasRealAsin ? `https://www.amazon.com.mx/dp/${asin}` : 'https://www.amazon.com.mx'),
       marketplace: 'Amazon México',
       sku: asin,
-      title: slugTitle || `Producto Amazon México (ASIN: ${asin})`,
+      title: slugTitle || `Producto Amazon México (${asin})`,
       brand: 'Amazon',
-      model: asin,
+      model: hasRealAsin ? asin : 'N/A',
       currentPrice: 0,
       originalPrice: null,
       currency: 'MXN',
@@ -88,15 +120,15 @@ export function extractAmazonClientSide(url: string, html?: string): ExtractedPr
       seller: 'Amazon México',
       condition: 'Nuevo',
       mainImage: cdnImage,
-      images: [cdnImage],
+      images: cdnImage ? [cdnImage] : [],
       highlights: [
-        `Identificador ASIN oficial: ${asin}`,
+        hasRealAsin ? `Identificador ASIN oficial: ${asin}` : 'Producto extraído de Amazon México.',
         'Producto verificado de Amazon México.',
         'Información extraída directamente para cotización y ficha técnica.',
       ],
-      description: `Ficha técnica correspondiente al producto con ASIN ${asin} en Amazon México. Puedes editar o enriquecer los datos directamente o usar la pestaña "Pegar Código HTML" para extraer el desglose completo.`,
+      description: `Ficha técnica correspondiente al producto ${hasRealAsin ? `con ASIN ${asin} ` : ''}en Amazon México. Puedes editar o enriquecer los datos directamente o usar la pestaña "Pegar Código HTML" para extraer el desglose completo.`,
       technicalSpecs: [
-        { category: 'Identificadores', name: 'ASIN', value: asin },
+        ...(hasRealAsin ? [{ category: 'Identificadores', name: 'ASIN', value: asin }] : []),
         { category: 'Información General', name: 'Marketplace', value: 'Amazon México' },
         { category: 'Información General', name: 'Condición', value: 'Nuevo' },
       ],
@@ -217,7 +249,7 @@ export function extractAmazonClientSide(url: string, html?: string): ExtractedPr
   });
 
   const images = Array.from(imageSet).filter(Boolean);
-  if (images.length === 0) {
+  if (images.length === 0 && cdnImage) {
     images.push(cdnImage);
   }
 
@@ -294,22 +326,23 @@ export function extractAmazonClientSide(url: string, html?: string): ExtractedPr
     brand = doc.querySelector('#bylineInfo')?.textContent?.replace(/Marca:\s*|Visita la tienda de\s*/i, '').trim() || 'Amazon';
   }
 
-  // Ensure ASIN in specs
-  if (!technicalSpecs.some(s => s.name.toUpperCase() === 'ASIN')) {
+  // Ensure ASIN in specs when real ASIN exists
+  if (hasRealAsin && !technicalSpecs.some(s => s.name.toUpperCase() === 'ASIN')) {
     technicalSpecs.unshift({ category: 'Identificadores', name: 'ASIN', value: asin });
   }
 
-  // Description
+  // Description (capped to prevent localStorage bloat on huge A+ pages)
   const descEl = doc.querySelector('#productDescription p') || doc.querySelector('#productDescription') || doc.querySelector('#aplus');
-  const description = descEl?.textContent?.replace(/\s+/g, ' ').trim() || (highlights.length > 0 ? highlights.join('\n\n') : 'Ficha técnica oficial de Amazon México.');
+  const rawDescription = descEl?.textContent?.replace(/\s+/g, ' ').trim() || (highlights.length > 0 ? highlights.join('\n\n') : 'Ficha técnica oficial de Amazon México.');
+  const description = rawDescription.length > 4000 ? `${rawDescription.slice(0, 4000)}...` : rawDescription;
 
   // Availability & Seller
   const availability = doc.querySelector('#availability span')?.textContent?.trim() || 'Disponible en Amazon México';
   const seller = doc.querySelector('#merchant-info')?.textContent?.trim() || 'Amazon México';
 
   return {
-    id: `amz-client-${asin}-${Date.now()}`,
-    url: url || `https://www.amazon.com.mx/dp/${asin}`,
+    id: `amz-client-${asin}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    url: url || (hasRealAsin ? `https://www.amazon.com.mx/dp/${asin}` : 'https://www.amazon.com.mx'),
     marketplace: 'Amazon México',
     sku: asin,
     title,
@@ -334,6 +367,6 @@ export function extractAmazonClientSide(url: string, html?: string): ExtractedPr
     description,
     technicalSpecs,
     extractedAt: new Date().toISOString(),
-    sourceType: 'auto',
+    sourceType: html ? 'html-paste' : 'auto',
   };
 }
