@@ -218,6 +218,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
       lower.includes('opinion media de los clientes') ||
       lower.includes('opinión de los clientes') ||
       lower.includes('opinion de los clientes') ||
+      lower.includes('opiniones de los clientes') ||
+      lower.includes('valoración promedio') ||
+      lower.includes('valoracion promedio') ||
       lower.includes('calificación de los clientes') ||
       lower.includes('calificacion de los clientes') ||
       lower.includes('reseñas') ||

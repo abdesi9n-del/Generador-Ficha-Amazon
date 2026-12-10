@@ -65,21 +65,23 @@ app.get('/api/proxy-image', async (req: Request, res: Response) => {
 // Main Product Extraction endpoint
 app.post('/api/extract', async (req: Request, res: Response) => {
   try {
-    let { url, html, forceAi } = req.body;
+    let { url, html, forceAi, bypassHtml } = req.body;
 
     if (!url && !html) {
       return res.status(400).json({ success: false, error: 'Se requiere una URL o código HTML del producto.' });
     }
 
     url = (url || '').trim();
+    if (/^[B0-9][A-Z0-9]{9}$/i.test(url)) {
+      url = `https://www.amazon.com.mx/dp/${url.toUpperCase()}`;
+    } else if (url && !/^https?:\/\//i.test(url) && !html) {
+      url = `https://${url}`;
+    }
 
     // Check for short URLs like a.co or amzn.to
     if (url.includes('a.co/') || url.includes('amzn.to/')) {
       url = await resolveAmazonShortUrl(url);
     }
-
-    const isAmazon = url.includes('amazon.com') || (html && (html.includes('amazon.com') || html.includes('a-section')));
-    const isMercadoLibre = url.includes('mercadolibre.com') || (html && (html.includes('mercadolibre') || html.includes('ui-pdp')));
 
     let product: ExtractedProduct | null = null;
     let needsHtmlPaste = false;
@@ -93,11 +95,11 @@ app.post('/api/extract', async (req: Request, res: Response) => {
       // Explicit AI search requested
       product = await extractAmazonWithAiSearch(url, asin || undefined);
     } else {
-      // Direct fetch attempt
+      // Direct fetch attempt with automatic multi-layer HTML bypass
       const result = await extractAmazonProduct(url);
-      if (result.product && result.product.title && result.product.currentPrice > 0) {
+      if (result.product && result.product.title && (result.product.currentPrice > 0 || result.product.images.length > 0)) {
         product = result.product;
-      } else {
+      } else if (!bypassHtml) {
         // Amazon anti-bot or direct scraping restricted; invoke Gemini AI enrichment fallback
         console.log(`Direct scraping restricted for ${asin || url}. Invoking Gemini search fallback...`);
         try {
@@ -110,15 +112,18 @@ app.post('/api/extract', async (req: Request, res: Response) => {
         } catch {
           needsHtmlPaste = true;
         }
+      } else {
+        // Never inject guessed/hallucinated data when real HTML Bypass was requested
+        needsHtmlPaste = true;
       }
     }
 
     if (!product) {
       return res.status(422).json({
         success: false,
-        error: 'No se pudo extraer la información del producto de Amazon México.',
+        error: 'Amazon solicitó verificación temporal para esta URL. Pega el código HTML (Ctrl+U) para extraer los datos reales al 100%.',
         needsHtmlPaste: true,
-        details: 'Amazon puede requerir ingresar el código fuente HTML o verificar la URL.',
+        details: 'Amazon puede requerir pegar el código fuente HTML o verificar la URL.',
       });
     }
 

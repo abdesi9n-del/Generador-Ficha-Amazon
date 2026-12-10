@@ -131,75 +131,140 @@ export function extractImagesFromAmazonHtml(html: string): string[] {
   return Array.from(imagesSet).filter(Boolean);
 }
 
-export async function extractAmazonProduct(url: string, rawHtml?: string): Promise<{ product: ExtractedProduct | null; isBlocked?: boolean }> {
-  let resolvedUrl = await resolveAmazonShortUrl(url);
+function isValidAmazonProductHtml(html: string): boolean {
+  if (!html || html.length < 2000) return false;
+  const lower = html.toLowerCase();
+  if (
+    lower.includes('robot check') ||
+    lower.includes('api-services-support@amazon.com') ||
+    lower.includes('type the characters you see in this image') ||
+    lower.includes('ingresa los caracteres que ves')
+  ) {
+    return false;
+  }
+  return (
+    html.includes('id="productTitle"') ||
+    html.includes("id='productTitle'") ||
+    html.includes('colorImages') ||
+    html.includes('data-a-dynamic-image') ||
+    html.includes('id="landingImage"')
+  );
+}
 
-  let html = rawHtml || '';
-  let isBlocked = false;
+async function fetchHtmlWithTimeout(targetUrl: string, headers: Record<string, string>, timeoutMs = 7000): Promise<{ html: string; finalUrl: string } | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(targetUrl, {
+      headers,
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    if (!response.ok && response.status === 503) return null;
+    const html = await response.text();
+    return { html, finalUrl: response.url || targetUrl };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
-  if (!html) {
-    try {
-      const response = await fetch(resolvedUrl, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-          'Accept-Language': 'es-MX,es;q=0.9,en-US;q=0.8',
-          'Cache-Control': 'max-age=0',
-          'Sec-Ch-Ua': '"Not A(Brand";v="8", "Chromium";v="132", "Google Chrome";v="132"',
-          'Sec-Ch-Ua-Mobile': '?0',
-          'Sec-Ch-Ua-Platform': '"Windows"',
-          'Sec-Fetch-Dest': 'document',
-          'Sec-Fetch-Mode': 'navigate',
-          'Sec-Fetch-Site': 'none',
-          'Sec-Fetch-User': '?1',
-          'Upgrade-Insecure-Requests': '1',
-        },
-      });
+export async function fetchAmazonHtmlWithBypass(url: string): Promise<{ html: string; secondaryHtml?: string; finalUrl: string } | null> {
+  const resolvedUrl = await resolveAmazonShortUrl(url);
+  const asin = extractAmazonAsin(resolvedUrl);
 
-      if (response.url) {
-        resolvedUrl = response.url;
-      }
-      html = await response.text();
-      if (response.status === 503 || html.includes('Robot Check') || html.includes('api-services-support@amazon.com') || html.includes('Type the characters you see in this image')) {
-        isBlocked = true;
-      }
-    } catch (e) {
-      console.warn('Direct Amazon fetch failed:', e);
-      isBlocked = true;
-    }
+  const desktopUrl = asin
+    ? `https://www.amazon.com.mx/dp/${asin}?th=1&psc=1&language=es_MX`
+    : resolvedUrl;
+  const mobileUrl = asin
+    ? `https://www.amazon.com.mx/gp/aw/d/${asin}?th=1&psc=1`
+    : resolvedUrl;
+
+  const desktopHeaders: Record<string, string> = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+    'Accept-Language': 'es-MX,es;q=0.9,en-US;q=0.8',
+    'Cookie': 'i18n-prefs=MXN; lc-acbmex=es_MX;',
+  };
+
+  const mobileHeaders: Record<string, string> = {
+    'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'es-MX,es;q=0.9',
+    'Cookie': 'i18n-prefs=MXN; lc-acbmex=es_MX;',
+  };
+
+  // Run Desktop & Mobile in parallel (fast 5.5s window so total stays well below Vercel 10s timeout)
+  const [desktopRes, mobileRes] = await Promise.all([
+    fetchHtmlWithTimeout(desktopUrl, desktopHeaders, 5500),
+    fetchHtmlWithTimeout(mobileUrl, mobileHeaders, 5500),
+  ]);
+
+  const validDesktop = desktopRes && isValidAmazonProductHtml(desktopRes.html) ? desktopRes : null;
+  const validMobile = mobileRes && isValidAmazonProductHtml(mobileRes.html) ? mobileRes : null;
+
+  if (validDesktop && validMobile) {
+    return {
+      html: validDesktop.html,
+      secondaryHtml: validMobile.html,
+      finalUrl: validDesktop.finalUrl || desktopUrl,
+    };
+  }
+  if (validDesktop) {
+    return { html: validDesktop.html, finalUrl: validDesktop.finalUrl || desktopUrl };
+  }
+  if (validMobile) {
+    return { html: validMobile.html, finalUrl: validMobile.finalUrl || mobileUrl };
   }
 
-  // If blocked and no raw HTML was provided, return blocked flag so AI fallback or HTML paste can step in
-  if (isBlocked && !rawHtml) {
-    return { product: null, isBlocked: true };
+  // Strategy 2: Jina Reader full rendered HTML bypass (bypasses cloud IP blocks)
+  const jinaRes = await fetchHtmlWithTimeout(
+    `https://r.jina.ai/${desktopUrl}`,
+    {
+      'X-Return-Format': 'html',
+      'Accept': 'text/html,*/*',
+    },
+    6500
+  );
+  if (jinaRes && isValidAmazonProductHtml(jinaRes.html)) {
+    return { html: jinaRes.html, finalUrl: desktopUrl };
   }
 
-  const asin = extractAmazonAsin(resolvedUrl) || extractAmazonAsinFromHtml(html) || `AMZ-${Date.now().toString(36).toUpperCase()}`;
+  // Strategy 3: AllOrigins fallback
+  const allOriginsRes = await fetchHtmlWithTimeout(
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(desktopUrl)}`,
+    { 'User-Agent': desktopHeaders['User-Agent'] },
+    4500
+  );
+  if (allOriginsRes && isValidAmazonProductHtml(allOriginsRes.html)) {
+    return { html: allOriginsRes.html, finalUrl: desktopUrl };
+  }
 
-  const $ = cheerio.load(html || '<div></div>');
+  return null;
+}
 
-  // Title
-  const title = $('#productTitle').text().trim() ||
-    $('#title').text().trim() ||
-    $('meta[name="title"]').attr('content')?.trim() ||
-    $('title').text().replace(/Amazon\.com\.mx.*$/i, '').trim();
-
-  // Price
+function parsePriceFromDom($: cheerio.CheerioAPI): { currentPrice: number; originalPrice: number | null } {
   let currentPrice = 0;
   let originalPrice: number | null = null;
-  const currency = 'MXN';
 
   const priceSelectors = [
-    '#corePrice_feature_div .a-price .a-offscreen',
+    '#corePriceDisplay_desktop_feature_div .priceToPay .a-offscreen',
+    '#corePriceDisplay_desktop_feature_div .apexPriceToPay .a-offscreen',
     '#corePriceDisplay_desktop_feature_div .a-price .a-offscreen',
+    '#corePrice_feature_div .priceToPay .a-offscreen',
+    '#corePrice_feature_div .apexPriceToPay .a-offscreen',
+    '#corePrice_feature_div .a-price .a-offscreen',
+    '#apex_desktop .priceToPay .a-offscreen',
+    '#price_inside_buybox',
     '#priceblock_ourprice',
     '#priceblock_dealprice',
+    '.priceToPay .a-offscreen',
     '.apexPriceToPay .a-offscreen',
-    '.a-price .a-offscreen',
   ];
 
   for (const selector of priceSelectors) {
-    const text = $(selector).first().text().replace(/[$,\s]/g, '').trim();
+    const text = $(selector).first().text().replace(/[^0-9.]/g, '').trim();
     if (text) {
       const parsed = parseFloat(text);
       if (!isNaN(parsed) && parsed > 0) {
@@ -209,8 +274,22 @@ export async function extractAmazonProduct(url: string, rawHtml?: string): Promi
     }
   }
 
-  // Original list price
+  if (currentPrice === 0) {
+    $('.a-price .a-offscreen').each((_, el) => {
+      if (currentPrice > 0) return;
+      if ($(el).closest('.a-carousel-card, #sp_detail, [id*="sims"], [id*="sponsored"], [id*="desktop-dp-sims"], [id*="twister"], #usedBuySection, #olp_feature_div').length > 0) {
+        return;
+      }
+      const text = $(el).text().replace(/[^0-9.]/g, '').trim();
+      const parsed = parseFloat(text);
+      if (!isNaN(parsed) && parsed > 0) {
+        currentPrice = parsed;
+      }
+    });
+  }
+
   const listPriceSelectors = [
+    '#corePriceDisplay_desktop_feature_div .basisPrice .a-offscreen',
     '#basisPrice .a-offscreen',
     '.basisPrice .a-offscreen',
     '.a-text-price .a-offscreen',
@@ -218,7 +297,7 @@ export async function extractAmazonProduct(url: string, rawHtml?: string): Promi
   ];
 
   for (const selector of listPriceSelectors) {
-    const text = $(selector).first().text().replace(/[$,\s]/g, '').trim();
+    const text = $(selector).first().text().replace(/[^0-9.]/g, '').trim();
     if (text) {
       const parsed = parseFloat(text);
       if (!isNaN(parsed) && parsed > currentPrice) {
@@ -228,9 +307,56 @@ export async function extractAmazonProduct(url: string, rawHtml?: string): Promi
     }
   }
 
+  return { currentPrice, originalPrice };
+}
+
+export async function extractAmazonProduct(url: string, rawHtml?: string): Promise<{ product: ExtractedProduct | null; isBlocked?: boolean }> {
+  let resolvedUrl = await resolveAmazonShortUrl(url);
+
+  let html = rawHtml || '';
+  let secondaryHtml = '';
+  let isBlocked = false;
+
+  if (!html) {
+    const bypassed = await fetchAmazonHtmlWithBypass(resolvedUrl);
+    if (bypassed) {
+      html = bypassed.html;
+      secondaryHtml = bypassed.secondaryHtml || '';
+      resolvedUrl = bypassed.finalUrl || resolvedUrl;
+    } else {
+      isBlocked = true;
+    }
+  }
+
+  // If blocked and no raw HTML was provided, return blocked flag so client/AI fallback or HTML paste can step in
+  if (isBlocked && !rawHtml) {
+    return { product: null, isBlocked: true };
+  }
+
+  const asin = extractAmazonAsin(resolvedUrl) || extractAmazonAsinFromHtml(html) || `AMZ-${Date.now().toString(36).toUpperCase()}`;
+
+  const $ = cheerio.load(html || '<div></div>');
+  const $sec = secondaryHtml ? cheerio.load(secondaryHtml) : null;
+
+  // Title
+  const title = $('#productTitle').text().trim() ||
+    $('#title').text().trim() ||
+    $sec?.('#title, #productTitle').first().text().trim() ||
+    $('meta[name="title"]').attr('content')?.trim() ||
+    $('title').text().replace(/Amazon\.com\.mx.*$/i, '').trim();
+
+  // Price (merge secondary mobile/desktop HTML if primary lacked buybox price)
+  const currency = 'MXN';
+  let { currentPrice, originalPrice } = parsePriceFromDom($);
+  if (currentPrice === 0 && $sec) {
+    const secPrices = parsePriceFromDom($sec);
+    currentPrice = secPrices.currentPrice;
+    if (!originalPrice) originalPrice = secPrices.originalPrice;
+  }
+
   // Discount
   let discountPercent: number | null = null;
-  const discountText = $('.savingsPercentage, .savingPriceOverride').first().text().replace(/[-%\s]/g, '').trim();
+  const discountText = ($('.savingsPercentage, .savingPriceOverride').first().text() || $sec?.('.savingsPercentage, .savingPriceOverride').first().text() || '').replace(/[-%\s]/g, '').trim();
   if (discountText) {
     discountPercent = parseInt(discountText, 10) || null;
   } else if (originalPrice && currentPrice && originalPrice > currentPrice) {
@@ -239,85 +365,107 @@ export async function extractAmazonProduct(url: string, rawHtml?: string): Promi
 
   // Images
   const images = extractImagesFromAmazonHtml(html);
+  if (images.length === 0 && secondaryHtml) {
+    images.push(...extractImagesFromAmazonHtml(secondaryHtml));
+  }
   const mainImage = images[0] || $('#landingImage').attr('src') || $('meta[property="og:image"]').attr('content') || '';
 
   // Brand & Model
-  let brand = $('#bylineInfo').text().replace(/Marca:\s*|Visita la tienda de\s*/i, '').trim();
+  let brand = ($('#bylineInfo').text() || $sec?.('#bylineInfo').text() || '').replace(/Marca:\s*|Visita la tienda de\s*/i, '').trim();
   let model = '';
 
   // Bullets / Highlights
   const highlights: string[] = [];
-  $('#feature-bullets li span.a-list-item').each((_, el) => {
-    const text = $(el).text().trim();
-    if (text && !highlights.includes(text) && !text.startsWith('Para más información')) {
-      highlights.push(text);
-    }
-  });
+  const collectHighlights = ($dom: cheerio.CheerioAPI) => {
+    $dom('#feature-bullets li span.a-list-item, #feature-bullets li').each((_, el) => {
+      const text = $dom(el).text().replace(/\s+/g, ' ').trim();
+      if (text && text.length > 8 && !highlights.includes(text) && !text.startsWith('Para más información') && !text.includes('P.when(')) {
+        highlights.push(text);
+      }
+    });
+  };
+  collectHighlights($);
+  if (highlights.length === 0 && $sec) {
+    collectHighlights($sec);
+  }
 
   // Technical Specs
   const technicalSpecs: ProductSpec[] = [];
+  const seenSpecKeys = new Set<string>();
 
-  // Table specs 1: #productDetails_techSpec_section_1
-  $('#productDetails_techSpec_section_1 tr, #technicalSpecifications_section_1 tr, .prodDetTable tr').each((_, row) => {
-    const name = $(row).find('th').text().trim();
-    const value = $(row).find('td').text().trim();
-    if (name && value) {
-      if (name.toLowerCase().includes('marca') && !brand) brand = value;
-      if (name.toLowerCase().includes('modelo') && !model) model = value;
+  const pushSpec = (category: string, rawName: string, rawVal: string) => {
+    const name = rawName.replace(/[\u200E\u200F:]+$/g, '').replace(/[\u200E\u200F]/g, '').replace(/\s+/g, ' ').trim();
+    const value = rawVal.replace(/[\u200E\u200F]/g, '').replace(/\s+/g, ' ').trim();
+    if (!name || !value || name.length > 90 || value.length > 350) return;
+    if (value.includes('P.when(') || value.includes('function(') || value.includes('<script')) return;
+    if (isExcludedTechnicalSpec(name)) return;
 
-      if (!isExcludedTechnicalSpec(name)) {
-        technicalSpecs.push({
-          category: 'Especificaciones Técnicas',
-          name,
-          value,
-        });
-      }
+    const lowerName = name.toLowerCase();
+    if ((lowerName === 'marca' || lowerName.includes('fabricante')) && !brand) brand = value;
+    if ((lowerName === 'modelo' || lowerName.includes('número de modelo') || lowerName.includes('numero de modelo')) && !model) model = value;
+
+    const dedupKey = `${lowerName}::${value.toLowerCase()}`;
+    if (!seenSpecKeys.has(dedupKey)) {
+      seenSpecKeys.add(dedupKey);
+      technicalSpecs.push({ category, name, value });
     }
-  });
+  };
 
-  // Table specs 2: Detail bullets (ASIN, Fabricante, Dimensiones)
-  $('#detailBullets_feature_div li, #detailBulletsWrapper_feature_div li').each((_, el) => {
-    const line = $(el).text().replace(/\s+/g, ' ').trim();
-    const parts = line.split(':');
-    if (parts.length >= 2) {
-      const name = parts[0].replace(/[\u200E\u200F]/g, '').trim();
-      const value = parts.slice(1).join(':').replace(/[\u200E\u200F]/g, '').trim();
-      if (name && value) {
-        if (name.toLowerCase().includes('marca') && !brand) brand = value;
-        if (name.toLowerCase().includes('modelo') && !model) model = value;
+  const collectSpecsFromDom = ($dom: cheerio.CheerioAPI) => {
+    // 1. All structured product tables (desktop + mobile + dynamic Amazon tables)
+    $dom(
+      '#productDetails_techSpec_section_1 tr, #productDetails_techSpec_section_2 tr, #technicalSpecifications_section_1 tr, .prodDetTable tr, #productDetails_detailBullets_sections1 tr, #productOverview_feature_div tr, #prodDetails table tr, #productDetails_feature_div table tr, table.a-keyvalue tr, table.a-normal tr'
+    ).each((_, row) => {
+      if ($dom(row).closest('#sp_detail, [id*="sims"], .a-carousel-card').length > 0) return;
+      const name = $dom(row).find('th, td.a-span3, td:first-child').first().text();
+      const value = $dom(row).find('td:not(:first-child), td.a-span9, td:last-child').first().text();
+      if (name.trim() && value.trim() && name.trim() !== value.trim()) {
+        pushSpec('Especificaciones Técnicas', name, value);
+      }
+    });
 
-        if (!isExcludedTechnicalSpec(name)) {
-          technicalSpecs.push({
-            category: 'Detalles del Producto',
-            name,
-            value,
-          });
+    // 2. Detail bullets (desktop + mobile)
+    $dom(
+      '#detailBullets_feature_div li, #detailBulletsWrapper_feature_div li, ul.detail-bullet-list li, #productDetails_feature_div li'
+    ).each((_, el) => {
+      const line = $dom(el).text().replace(/\s+/g, ' ').trim();
+      const colonIdx = line.indexOf(':');
+      if (colonIdx > 0) {
+        pushSpec('Detalles del Producto', line.slice(0, colonIdx), line.slice(colonIdx + 1));
+      }
+    });
+
+    // 3. Mobile detail bullet lists that lack wrapper IDs (find list containing ASIN or Dimensiones)
+    if (technicalSpecs.length < 3) {
+      $dom('ul.a-unordered-list li').each((_, el) => {
+        const line = $dom(el).text().replace(/\s+/g, ' ').trim();
+        if (
+          line.length < 240 &&
+          /^(Dimensiones|Pilas|ASIN|Número de modelo|Numero de modelo|Fabricante|Marca|Peso|Color|Material|Idioma|Fecha de lanzamiento|Clasificado)\b/i.test(line)
+        ) {
+          const colonIdx = line.indexOf(':');
+          if (colonIdx > 0) {
+            pushSpec('Detalles del Producto', line.slice(0, colonIdx), line.slice(colonIdx + 1));
+          }
         }
-      }
+      });
     }
-  });
+  };
 
-  // Brand/Model from overview table
-  $('#productOverview_feature_div tr').each((_, row) => {
-    const name = $(row).find('td.a-span3 span, th').text().trim();
-    const value = $(row).find('td.a-span9 span, td:last-child').text().trim();
-    if (name && value) {
-      if (name.toLowerCase().includes('marca') && !brand) brand = value;
-      if (name.toLowerCase().includes('modelo') && !model) model = value;
+  collectSpecsFromDom($);
+  if ($sec && technicalSpecs.length < 3) {
+    collectSpecsFromDom($sec);
+  }
 
-      if (!isExcludedTechnicalSpec(name)) {
-        technicalSpecs.push({
-          category: 'Información General',
-          name,
-          value,
-        });
-      }
-    }
-  });
+  // Ensure ASIN in specs if real ASIN
+  if (/^[B0-9][A-Z0-9]{9}$/i.test(asin) && !technicalSpecs.some(s => s.name.toUpperCase() === 'ASIN')) {
+    technicalSpecs.unshift({ category: 'Identificadores', name: 'ASIN', value: asin });
+  }
 
   // Description (capped to prevent storage bloat)
   const rawDesc = $('#productDescription p').text().trim() ||
     $('#productDescription').text().trim() ||
+    $sec?.('#productDescription').text().trim() ||
     $('#aplus').text().replace(/\s+/g, ' ').trim() ||
     highlights.join('\n\n');
   const description = rawDesc.length > 4000 ? `${rawDesc.slice(0, 4000)}...` : rawDesc;
@@ -336,8 +484,8 @@ export async function extractAmazonProduct(url: string, rawHtml?: string): Promi
   }
 
   // Availability & Seller
-  const availability = $('#availability span').first().text().trim() || 'Disponible en Amazon México';
-  const seller = $('#merchant-info').text().trim() || 'Amazon México';
+  const availability = $('#availability span').first().text().trim() || $sec?.('#availability span').first().text().trim() || 'Disponible en Amazon México';
+  const seller = $('#merchant-info').text().trim() || $sec?.('#merchant-info').text().trim() || 'Amazon México';
 
   return {
     product: {

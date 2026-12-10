@@ -60,6 +60,9 @@ export function isExcludedTechnicalSpec(name: string): boolean {
     lower.includes('opinion media de los clientes') ||
     lower.includes('opinión de los clientes') ||
     lower.includes('opinion de los clientes') ||
+    lower.includes('opiniones de los clientes') ||
+    lower.includes('valoración promedio') ||
+    lower.includes('valoracion promedio') ||
     lower.includes('calificación de los clientes') ||
     lower.includes('calificacion de los clientes') ||
     lower.includes('reseñas de los clientes') ||
@@ -150,22 +153,43 @@ export function extractAmazonClientSide(url: string, html?: string): ExtractedPr
     `Producto Amazon México (${asin})`
   );
 
-  // Price
+  // Price (prioritize main buybox/apex containers and ignore carousels/sponsored items)
   let currentPrice = 0;
   let originalPrice: number | null = null;
   const priceSelectors = [
-    '#corePrice_feature_div .a-price .a-offscreen',
+    '#corePriceDisplay_desktop_feature_div .priceToPay .a-offscreen',
+    '#corePriceDisplay_desktop_feature_div .apexPriceToPay .a-offscreen',
     '#corePriceDisplay_desktop_feature_div .a-price .a-offscreen',
+    '#corePrice_feature_div .priceToPay .a-offscreen',
+    '#corePrice_feature_div .apexPriceToPay .a-offscreen',
+    '#corePrice_feature_div .a-price .a-offscreen',
+    '#apex_desktop .priceToPay .a-offscreen',
+    '#price_inside_buybox',
     '#priceblock_ourprice',
     '#priceblock_dealprice',
+    '.priceToPay .a-offscreen',
     '.apexPriceToPay .a-offscreen',
-    '.a-price .a-offscreen',
   ];
 
   for (const sel of priceSelectors) {
     const el = doc.querySelector(sel);
     if (el?.textContent) {
-      const clean = el.textContent.replace(/[$,\s]/g, '').trim();
+      const clean = el.textContent.replace(/[^0-9.]/g, '').trim();
+      const num = parseFloat(clean);
+      if (!isNaN(num) && num > 0) {
+        currentPrice = num;
+        break;
+      }
+    }
+  }
+
+  if (currentPrice === 0) {
+    const allPrices = Array.from(doc.querySelectorAll('.a-price .a-offscreen'));
+    for (const el of allPrices) {
+      if (el.closest('.a-carousel-card, #sp_detail, [id*="sims"], [id*="sponsored"], [id*="desktop-dp-sims"]')) {
+        continue;
+      }
+      const clean = (el.textContent || '').replace(/[^0-9.]/g, '').trim();
       const num = parseFloat(clean);
       if (!isNaN(num) && num > 0) {
         currentPrice = num;
@@ -175,6 +199,7 @@ export function extractAmazonClientSide(url: string, html?: string): ExtractedPr
   }
 
   const listPriceSelectors = [
+    '#corePriceDisplay_desktop_feature_div .basisPrice .a-offscreen',
     '#basisPrice .a-offscreen',
     '.basisPrice .a-offscreen',
     '.a-text-price .a-offscreen',
@@ -184,7 +209,7 @@ export function extractAmazonClientSide(url: string, html?: string): ExtractedPr
   for (const sel of listPriceSelectors) {
     const el = doc.querySelector(sel);
     if (el?.textContent) {
-      const clean = el.textContent.replace(/[$,\s]/g, '').trim();
+      const clean = el.textContent.replace(/[^0-9.]/g, '').trim();
       const num = parseFloat(clean);
       if (!isNaN(num) && num > currentPrice) {
         originalPrice = num;
@@ -200,7 +225,6 @@ export function extractAmazonClientSide(url: string, html?: string): ExtractedPr
   // Images
   const imageSet = new Set<string>();
 
-  // 1. colorImages script regex
   try {
     const colorImagesMatch = html.match(/'colorImages':\s*\{\s*'initial':\s*(\[.*?\])\s*\},/s) ||
                              html.match(/"colorImages":\s*\{\s*"initial":\s*(\[.*?\])\s*\},/s);
@@ -218,7 +242,6 @@ export function extractAmazonClientSide(url: string, html?: string): ExtractedPr
     // continue
   }
 
-  // 2. data-a-dynamic-image
   try {
     const dynamicRegex = /data-a-dynamic-image="([^"]+)"/g;
     let match;
@@ -227,7 +250,7 @@ export function extractAmazonClientSide(url: string, html?: string): ExtractedPr
         const decoded = match[1].replace(/&quot;/g, '"');
         const imgObj = JSON.parse(decoded);
         Object.keys(imgObj).forEach(key => {
-          if (key && key.startsWith('http')) {
+          if (key && key.startsWith('http') && key.includes('media-amazon.com/images/I/')) {
             imageSet.add(cleanAmazonImageUrl(key));
           }
         });
@@ -239,10 +262,9 @@ export function extractAmazonClientSide(url: string, html?: string): ExtractedPr
     // continue
   }
 
-  // 3. DOM Image tags
-  doc.querySelectorAll('#main-image, #landingImage, #imgBlkFront, .a-dynamic-image, #altImages img').forEach(el => {
+  doc.querySelectorAll('#main-image, #landingImage, #imgBlkFront, #altImages img, #imageBlockThumbs img').forEach(el => {
     const src = el.getAttribute('data-old-hires') || el.getAttribute('src');
-    if (src && src.includes('media-amazon.com')) {
+    if (src && src.includes('media-amazon.com/images/I/')) {
       imageSet.add(cleanAmazonImageUrl(src));
     }
   });
@@ -265,59 +287,48 @@ export function extractAmazonClientSide(url: string, html?: string): ExtractedPr
   let brand = '';
   let model = '';
   const technicalSpecs: ProductSpec[] = [];
+  const seenSpecKeys = new Set<string>();
 
-  // Table 1: #productDetails_techSpec_section_1
-  doc.querySelectorAll('#productDetails_techSpec_section_1 tr, #technicalSpecifications_section_1 tr, .prodDetTable tr').forEach(row => {
-    const th = row.querySelector('th')?.textContent?.trim() || '';
-    const td = row.querySelector('td')?.textContent?.trim() || '';
-    if (th && td) {
-      if (th.toLowerCase().includes('marca') && !brand) brand = td;
-      if (th.toLowerCase().includes('modelo') && !model) model = td;
-      if (!isExcludedTechnicalSpec(th)) {
-        technicalSpecs.push({
-          category: 'Especificaciones Técnicas',
-          name: th,
-          value: td,
-        });
-      }
+  const pushSpec = (category: string, rawName: string, rawVal: string) => {
+    const name = rawName.replace(/[\u200E\u200F:]+$/g, '').replace(/[\u200E\u200F]/g, '').replace(/\s+/g, ' ').trim();
+    const value = rawVal.replace(/[\u200E\u200F]/g, '').replace(/\s+/g, ' ').trim();
+    if (!name || !value || name.length > 90 || value.length > 350) return;
+    if (value.includes('P.when(') || value.includes('function(') || value.includes('<script')) return;
+    if (isExcludedTechnicalSpec(name)) return;
+
+    const lowerName = name.toLowerCase();
+    if ((lowerName === 'marca' || lowerName.includes('fabricante')) && !brand) brand = value;
+    if ((lowerName === 'modelo' || lowerName.includes('número de modelo') || lowerName.includes('numero de modelo')) && !model) model = value;
+
+    const dedupKey = `${lowerName}::${value.toLowerCase()}`;
+    if (!seenSpecKeys.has(dedupKey)) {
+      seenSpecKeys.add(dedupKey);
+      technicalSpecs.push({ category, name, value });
+    }
+  };
+
+  // All spec tables (desktop + mobile + dynamic Amazon tables)
+  doc.querySelectorAll(
+    '#productDetails_techSpec_section_1 tr, #productDetails_techSpec_section_2 tr, #technicalSpecifications_section_1 tr, .prodDetTable tr, #productDetails_detailBullets_sections1 tr, #productOverview_feature_div tr, #prodDetails table tr, #productDetails_feature_div table tr, table.a-keyvalue tr, table.a-normal tr'
+  ).forEach(row => {
+    if (row.closest('#sp_detail, [id*="sims"], .a-carousel-card')) return;
+    const th = row.querySelector('th, td.a-span3, td:first-child')?.textContent || '';
+    const td = row.querySelector('td:not(:first-child), td.a-span9, td:last-child')?.textContent || '';
+    if (th.trim() && td.trim() && th.trim() !== td.trim()) {
+      pushSpec('Especificaciones Técnicas', th, td);
     }
   });
 
-  // Table 2: Detail bullets
-  doc.querySelectorAll('#detailBullets_feature_div li, #detailBulletsWrapper_feature_div li').forEach(el => {
+  // Detail bullets (desktop + mobile ul.detail-bullet-list + productDetails list)
+  doc.querySelectorAll(
+    '#detailBullets_feature_div li, #detailBulletsWrapper_feature_div li, ul.detail-bullet-list li, #productDetails_feature_div li'
+  ).forEach(el => {
     const line = el.textContent?.replace(/\s+/g, ' ').trim() || '';
-    const parts = line.split(':');
-    if (parts.length >= 2) {
-      const name = parts[0].replace(/[\u200E\u200F]/g, '').trim();
-      const value = parts.slice(1).join(':').replace(/[\u200E\u200F]/g, '').trim();
-      if (name && value) {
-        if (name.toLowerCase().includes('marca') && !brand) brand = value;
-        if (name.toLowerCase().includes('modelo') && !model) model = value;
-        if (!isExcludedTechnicalSpec(name)) {
-          technicalSpecs.push({
-            category: 'Detalles del Producto',
-            name,
-            value,
-          });
-        }
-      }
-    }
-  });
-
-  // Table 3: Product overview
-  doc.querySelectorAll('#productOverview_feature_div tr').forEach(row => {
-    const th = row.querySelector('td.a-span3 span, th')?.textContent?.trim() || '';
-    const td = row.querySelector('td.a-span9 span, td:last-child')?.textContent?.trim() || '';
-    if (th && td) {
-      if (th.toLowerCase().includes('marca') && !brand) brand = td;
-      if (th.toLowerCase().includes('modelo') && !model) model = td;
-      if (!isExcludedTechnicalSpec(th)) {
-        technicalSpecs.push({
-          category: 'Información General',
-          name: th,
-          value: td,
-        });
-      }
+    const colonIdx = line.indexOf(':');
+    if (colonIdx > 0) {
+      const name = line.slice(0, colonIdx);
+      const value = line.slice(colonIdx + 1);
+      pushSpec('Detalles del Producto', name, value);
     }
   });
 
